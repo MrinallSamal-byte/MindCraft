@@ -1,0 +1,155 @@
+// Run with: npm test   (from the web/ folder, Node 18 or newer)
+// Reference numbers were printed by Python (blender/mc/core.py) and by the Blender build.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { PyRandom } from "../js/random.js";
+import {
+  CONFIG, noise, generateWorld, createWorld, blockAt, setBlock, breakBlock, placeBlock,
+  playerUpdate, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks,
+} from "../js/world.js";
+
+const sd = (k) => CONFIG.seed * 1000 + k * 7919;   // the seed of noise field k in core.py
+
+test("random numbers match Python's random module", () => {
+  const r = new PyRandom(1337);
+  const expect = [0.6177528569514706, 0.5332655736050008, 0.36584835924937553, 0.5857873539022715,
+    0.16568728368878083, 0.8243737469076314, 0.38370480861420864, 0.7896128249156874];
+  assert.deepEqual(Array.from({ length: 8 }, () => r.random()), expect);
+  const a = new PyRandom(1337);
+  assert.deepEqual(Array.from({ length: 12 }, () => a.randint(4, 6)), [6, 6, 6, 5, 6, 6, 6, 4, 5, 5, 6, 5]);
+  const b = new PyRandom(1337);
+  assert.deepEqual(Array.from({ length: 12 }, () => b.randint(0, 9)), [9, 8, 5, 9, 9, 2, 5, 6, 5, 4, 6, 3]);
+});
+
+test("noise matches core.py", () => {
+  const base = sd(0);
+  assert.equal(noise.hash(0, 0, 0, base), 0.5994918615556071);
+  assert.equal(noise.hash(1, 2, 3, base), 0.6332693120076482);
+  assert.equal(noise.hash(-5, 7, -11, base), 0.1634777898815176);
+  assert.equal(noise.hash(40, 10, 70, base), 0.8363836267582103);
+  assert.equal(noise.fbm(0.3, 0.0, 1.7, sd(1), 2), 0.4938686814788486);
+  assert.equal(noise.fbm(12.5, 3.0, -4.25, sd(1), 2), 0.44605522648834284);
+  assert.equal(noise.fbm(50.0, 50.0, 50.0, sd(1), 2), 0.9208544074218227);
+});
+
+test("generated world matches the Blender build (same seed)", () => {
+  const w = generateWorld(CONFIG);
+  assert.equal(w.grid.size, 183073);
+  assert.equal(w.trees, 65);
+  assert.deepEqual(w.biomes, { ocean: 1536, plains: 2990, mountain: 1464, forest: 995, desert: 2231 });
+  const counts = Object.fromEntries(Object.entries(w.props).filter(([, v]) => v.length).map(([k, v]) => [k, v.length]));
+  assert.deepEqual(counts, {
+    tall_grass: 491, flower_yellow: 67, flower_red: 34, flower_blue: 26, mushroom_red: 10,
+    mushroom_brown: 18, boulder: 16, cactus: 39, dead_bush: 59, sugar_cane: 16, lily_pad: 24,
+    stalactite: 154, stalagmite: 195, torch: 11,
+  });
+});
+
+test("the player spawns on grass in the middle of the world", () => {
+  const w = createWorld();
+  assert.deepEqual(w.player.pos, [34.5, 19, 36.5]);
+  assert.equal(blockAt(w, 34, 18, 36), "grass");
+});
+
+function lookDown(world, pitch) {
+  world.player.yaw = 0;
+  world.player.pitch = pitch;
+}
+
+test("breaking a block gives its drop and exposes the block below", () => {
+  const w = createWorld();
+  lookDown(w, -0.45);
+  const hit = target(w);
+  const [x, y, z] = hit.cell;
+  const before = blockAt(w, x, y, z);
+  const drop = before === "grass" ? "dirt" : before;
+  const got = w.inventory[drop];
+  const res = actBreak(w);
+  assert.equal(res.block, before);
+  assert.equal(blockAt(w, x, y, z), undefined);
+  assert.equal(w.inventory[drop], got + 1);
+  assert.ok(res.chunks.has([...dirtyChunks(w, x, y, z)][0]), "its own chunk is rebuilt");
+  assert.ok(blockAt(w, x, y - 1, z) !== undefined, "the block below is still there");
+});
+
+test("placing uses the selected block and refuses occupied cells and the player's own cell", () => {
+  const w = createWorld();
+  lookDown(w, -0.45);
+  assert.ok(actBreak(w), "dig a hole first");
+  selectSlot(w, 0);                                          // stone
+  const stone = w.inventory.stone;
+  const placed = actPlace(w);
+  assert.ok(placed, "placed a block");
+  assert.equal(placed.block, "stone");
+  assert.equal(w.inventory.stone, stone - 1);
+  assert.equal(placeBlock(w, 34, 19, 36, "dirt"), null, "cannot place into the player");
+  let solid = null;
+  for (let x = 0; x < 96 && !solid; x++) {
+    for (let y = 0; y < 48 && !solid; y++) {
+      for (let z = 0; z < 96 && !solid; z++) if (blockAt(w, x, y, z) === "stone") solid = [x, y, z];
+    }
+  }
+  assert.equal(placeBlock(w, ...solid, "dirt"), null, "cannot place into a solid block");
+});
+
+test("breaking the support removes the flower that stands on it", () => {
+  const w = createWorld();
+  const [x, y, z] = w.props.flower_yellow[0];
+  const res = setBlock(w, x, y - 1, z, null);
+  assert.ok(res.removedProps.some(([a, b, c]) => a === x && b === y && c === z));
+  assert.ok(!w.props.flower_yellow.some(([a, b, c]) => a === x && b === y && c === z));
+});
+
+test("gravity lands the player on the ground", () => {
+  const w = createWorld();
+  const [px, py, pz] = w.player.pos;
+  w.player.pos = [px, py + 6, pz];
+  w.player.onGround = false;
+  for (let i = 0; i < 180; i++) playerUpdate(w, 1 / 60);
+  assert.equal(w.player.onGround, true);
+  assert.equal(w.player.pos[1], py);
+});
+
+test("a jump rises about 1.1 m and comes back down", () => {
+  const w = createWorld();
+  const start = w.player.pos[1];
+  playerUpdate(w, 1 / 60, { jump: true });
+  let peak = start;
+  for (let i = 0; i < 90; i++) {
+    playerUpdate(w, 1 / 60);
+    peak = Math.max(peak, w.player.pos[1]);
+  }
+  assert.ok(peak - start > 0.9 && peak - start < 1.3, `peak +${(peak - start).toFixed(2)}`);
+  assert.equal(w.player.onGround, true);
+});
+
+test("a two-block wall stops the player", () => {
+  const w = createWorld();
+  const [px, py, pz] = w.player.pos;
+  const cx = Math.floor(px), cz = Math.floor(pz), by = Math.floor(py);
+  setBlock(w, cx, by, cz + 2, "stone");
+  setBlock(w, cx, by + 1, cz + 2, "stone");
+  w.player.pos = [cx + 0.5, by, cz + 0.5];
+  w.player.yaw = 0;
+  for (let i = 0; i < 180; i++) playerUpdate(w, 1 / 60, { fwd: 1 });
+  assert.ok(w.player.pos[2] + 0.3 <= cz + 2 + 1e-9, `z=${w.player.pos[2]}`);
+});
+
+test("edits and inventory survive a save and reload", () => {
+  const w = createWorld();
+  lookDown(w, -0.45);
+  const [x, y, z] = target(w).cell;
+  breakBlock(w, x, y, z);
+  const saved = JSON.parse(JSON.stringify(saveState(w)));
+  const again = createWorld(CONFIG, saved);
+  assert.equal(blockAt(again, x, y, z), undefined, "the broken block stays broken");
+  assert.deepEqual(again.inventory, w.inventory);
+  assert.deepEqual(again.player.pos, w.player.pos);
+});
+
+test("the hotbar keeps a valid selection", () => {
+  const w = createWorld();
+  assert.equal(selectSlot(w, 99), "snow");
+  assert.equal(selectSlot(w, -4), "stone");
+});

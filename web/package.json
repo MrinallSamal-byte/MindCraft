@@ -1,0 +1,11 @@
+{
+  "name": "mindcraft-web-world",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser version of the Minecraft-style voxel world",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/world.test.mjs",
+    "start": "python3 -m http.server 8080"
+  }
+}
