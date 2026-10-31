@@ -19,6 +19,37 @@ const FACE = {
   "0,0,-1": { n: [0, 0, -1], c: [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]] },
 };
 
+// Water height: a few travelling sine waves. The same function moves the vertices and gives the
+// normals, so sunlight glints across the surface as it moves.
+const WAVE_FN = `
+float waveHeight(vec2 p, float t) {
+  return 0.035 * sin(p.x * 0.9 + t * 1.6) * cos(p.y * 0.7 + t * 1.1)
+       + 0.018 * sin(p.y * 1.7 - p.x * 0.4 - t * 2.3);
+}
+`;
+
+// Water material: double-sided (so the surface is visible from underneath), and animated.
+function waveMaterial(params, timeUniform) {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.12, metalness: 0, side: THREE.DoubleSide, ...params });
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = timeUniform;
+    shader.vertexShader = "uniform float uTime;\n" + WAVE_FN + shader.vertexShader
+      .replace("#include <beginnormal_vertex>", `
+        vec3 objectNormal = vec3(normal);
+        float e = 0.25;
+        float dx = waveHeight(vec2(position.x + e, position.z), uTime) - waveHeight(vec2(position.x - e, position.z), uTime);
+        float dz = waveHeight(vec2(position.x, position.z + e), uTime) - waveHeight(vec2(position.x, position.z - e), uTime);
+        objectNormal = normalize(vec3(-dx / (2.0 * e), 1.0, -dz / (2.0 * e)));
+      `)
+      .replace("#include <begin_vertex>", `
+        vec3 transformed = vec3(position);
+        transformed.y += waveHeight(position.xz, uTime);
+      `);
+  };
+  mat.customProgramCacheKey = () => "mc-waves";
+  return mat;
+}
+
 // A growable vertex buffer. Triangles only, so it is easy to read and cheap to rebuild.
 class Buf {
   constructor() { this.p = []; this.n = []; this.uv = []; }
@@ -53,12 +84,13 @@ export class WorldRenderer {
     tex.minFilter = THREE.NearestFilter;
     tex.generateMipmaps = false;
     tex.colorSpace = THREE.SRGBColorSpace;
+    this.waveTime = { value: 0 };
     this.mats = {
       solid: new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5 }),
       prop: new THREE.MeshLambertMaterial({ map: tex, alphaTest: 0.5, side: THREE.DoubleSide }),
       lava: new THREE.MeshBasicMaterial({ map: tex }),
-      waterShallow: new THREE.MeshLambertMaterial({ color: 0x2c93b5, transparent: true, opacity: 0.72, depthWrite: false }),
-      waterDeep: new THREE.MeshLambertMaterial({ color: 0x0c4663, transparent: true, opacity: 0.82, depthWrite: false }),
+      waterShallow: waveMaterial({ color: 0x2aa0c8, transparent: true, opacity: 0.8, depthWrite: false }, this.waveTime),
+      waterDeep: waveMaterial({ color: 0x0b4664, transparent: true, opacity: 0.86, depthWrite: false }, this.waveTime),
     };
 
     this.scene = new THREE.Scene();
@@ -66,8 +98,13 @@ export class WorldRenderer {
     this.camera = new THREE.PerspectiveCamera(72, 1, 0.05, 1600);
     this.scene.add(this.camera);
 
-    this.scene.add(this.makeSky());
+    this.sky = this.makeSky();
+    this.scene.add(this.sky);
     this.scene.add(this.makeSea());
+    this.sun = this.makeSun();
+    this.scene.add(this.sun);
+    this.clouds = this.makeClouds();
+    this.scene.add(this.clouds);
     this.scene.add(new THREE.HemisphereLight(0xcfe4ff, 0x4a3d2c, 1.15));
     const sun = new THREE.DirectionalLight(0xfff1d6, 2.1);
     sun.position.set(-70, 110, 60);
@@ -94,12 +131,72 @@ export class WorldRenderer {
     return new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, fog: false }));
   }
 
+  // Near sea: a waving surface around the island. Far sea: a flat plane in the same colour,
+  // so the edge of the waves cannot be seen.
   makeSea() {
-    const geo = new THREE.PlaneGeometry(3000, 3000);
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x0a2a44 }));
-    mesh.position.set(48, -0.2, 48);
-    return mesh;
+    const group = new THREE.Group();
+    const near = new THREE.PlaneGeometry(420, 420, 120, 120);
+    near.rotateX(-Math.PI / 2);
+    const wave = new THREE.Mesh(near, waveMaterial({ color: 0x1d6a92, roughness: 0.1 }, this.waveTime));
+    wave.position.set(48, -0.2, 48);
+    const far = new THREE.PlaneGeometry(3000, 3000);
+    far.rotateX(-Math.PI / 2);
+    const flat = new THREE.Mesh(far, new THREE.MeshLambertMaterial({ color: 0x1d6a92 }));
+    flat.position.set(48, -0.4, 48);
+    group.add(wave, flat);
+    return group;
+  }
+
+  // A bright disc low on the sky, in the direction the sun light comes from.
+  makeSun() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    const g = canvas.getContext("2d");
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    grad.addColorStop(0, "rgba(255,250,235,1)");
+    grad.addColorStop(0.25, "rgba(255,244,210,0.9)");
+    grad.addColorStop(1, "rgba(255,240,200,0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, fog: false }));
+    sprite.scale.set(90, 90, 1);
+    sprite.position.set(-70, 110, 60).normalize().multiplyScalar(700);
+    return sprite;
+  }
+
+  // Soft clouds made of boxes, drifting slowly across the sky. All the boxes are one instanced
+  // mesh, so the clouds cost a single draw call.
+  makeClouds() {
+    const mat = new THREE.MeshLambertMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, depthWrite: false });
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    this.cloudX0 = [];
+    this.cloudBoxes = [];
+    for (let i = 0; i < 46; i++) {
+      const x0 = -220 + rnd() * 440, y = 62 + rnd() * 12, z = -120 + rnd() * 340;
+      this.cloudX0.push(x0);
+      const parts = 3 + Math.floor(rnd() * 3);
+      for (let p = 0; p < parts; p++) {
+        this.cloudBoxes.push({ cloud: i, x: p * 5 + rnd() * 2, y: y + rnd() * 0.8, z: z + rnd() * 3,
+          sx: 6 + rnd() * 6, sy: 2, sz: 4 + rnd() * 4 });
+      }
+    }
+    this.clouds = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, this.cloudBoxes.length);
+    this.clouds.frustumCulled = false;                 // instances move every frame
+    return this.clouds;
+  }
+
+  updateClouds(t) {
+    const m = new THREE.Matrix4(), pos = new THREE.Vector3(), scl = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const xs = this.cloudX0.map((x0) => ((x0 + t * 1.5 + 220) % 440 + 440) % 440 - 220);
+    this.cloudBoxes.forEach((b, i) => {
+      pos.set(xs[b.cloud] + b.x, b.y, b.z);
+      scl.set(b.sx, b.sy, b.sz);
+      this.clouds.setMatrixAt(i, m.compose(pos, q, scl));
+    });
+    this.clouds.instanceMatrix.needsUpdate = true;
   }
 
   // ----------------------------------------------------------------- geometry
@@ -172,7 +269,7 @@ export class WorldRenderer {
           case "dead_bush": this.addCross(buf, cxp, y, czp, 0.4, 0.45, PROP_TILE.dead_bush); break;
           case "sugar_cane": this.addCross(buf, cxp, y, czp, 0.3, 2.6 * s, PROP_TILE.sugar_cane); break;
           case "lily_pad":
-            buf.quad([[x + 0.05, y + 0.92, z + 0.05], [x + 0.95, y + 0.92, z + 0.05], [x + 0.95, y + 0.92, z + 0.95], [x + 0.05, y + 0.92, z + 0.95]],
+            buf.quad([[x + 0.05, y + 0.98, z + 0.05], [x + 0.95, y + 0.98, z + 0.05], [x + 0.95, y + 0.98, z + 0.95], [x + 0.05, y + 0.98, z + 0.95]],
               [0, 1, 0], [this.tileUV(PROP_TILE.lily_pad, 0, 0), this.tileUV(PROP_TILE.lily_pad, 1, 0),
                 this.tileUV(PROP_TILE.lily_pad, 1, 1), this.tileUV(PROP_TILE.lily_pad, 0, 1)]);
             break;
@@ -264,6 +361,23 @@ export class WorldRenderer {
     this.camera.rotation.y = p.yaw + Math.PI;
     this.camera.rotation.x = p.pitch;
     this.camera.rotation.z = 0;
+    const underwater = blockAt(world, Math.floor(p.pos[0]), Math.floor(eyeY), Math.floor(p.pos[2])) === "water";
+    this.setUnderwater(underwater);
+    return underwater;
+  }
+
+  // Under the water: a blue haze with short visibility, and no sky or sun overhead.
+  setUnderwater(on) {
+    if (on === this.underwater) return;
+    this.underwater = on;
+    const fog = this.scene.fog;
+    const colour = on ? 0x0c4a68 : 0xbcd6f2;
+    fog.color.set(colour);
+    fog.near = on ? 0.5 : 70;
+    fog.far = on ? 22 : 260;
+    this.renderer.setClearColor(colour);
+    this.sky.visible = !on;
+    this.sun.visible = !on;
   }
 
   // block: the selected hotbar block; swing: player.swing (seconds left in the arm swing).
@@ -293,6 +407,9 @@ export class WorldRenderer {
   }
 
   render() {
+    const t = performance.now() / 1000;
+    this.waveTime.value = t;
+    this.updateClouds(t);
     this.renderer.render(this.scene, this.camera);
   }
 }

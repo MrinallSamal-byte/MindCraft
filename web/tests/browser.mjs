@@ -43,7 +43,8 @@ const gameState = () => page.evaluate(() => {
 
 // The start panel covers the canvas, so a click in the middle of the page must start the game.
 await page.mouse.click(640, 360);
-await pause(800);
+await page.waitForFunction(() => document.pointerLockElement?.id === "game" && document.getElementById("overlay").hidden,
+  { timeout: 15000 }).catch(() => {});   // the game updates this on a frame, so allow a few seconds
 const started = await page.evaluate(() => document.pointerLockElement?.id === "game" && document.getElementById("overlay").hidden);
 
 await page.evaluate(() => { const w = globalThis.mindcraft.world; w.player.yaw = 0; w.player.pitch = -0.45; });

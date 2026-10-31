@@ -164,6 +164,11 @@ function frame(now, state) {
   state.acc = Math.min(state.acc + (now - state.last) / 1000, 0.25);
   state.last = now;
   const locked = document.pointerLockElement === state.canvas;
+  // Follow the real lock state every frame: a pointerlockchange event can arrive late or not at all,
+  // and the start panel must never stay on top of a game that already has the mouse.
+  const panel = $("overlay");
+  if (panel.hidden !== locked) panel.hidden = locked;
+  if (!locked && keys.size) keys.clear();
   const k = keys;
   const input = {
     fwd: (locked && k.has("KeyW") ? 1 : 0) - (locked && k.has("KeyS") ? 1 : 0),
@@ -175,7 +180,8 @@ function frame(now, state) {
     playerUpdate(world, STEP, input);
     state.acc -= STEP;
   }
-  renderer.updateCamera(world);
+  const underwater = renderer.updateCamera(world);
+  $("underwater").hidden = !underwater;
   renderer.updateHeld(HOTBAR[world.selected], world.player.swing);
   updateHighlight();
   renderer.render();

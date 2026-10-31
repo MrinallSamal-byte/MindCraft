@@ -15,7 +15,7 @@ export const CONFIG = {
 export const LIQUID = new Set(["water", "lava"]);
 export const PLACEABLE = [
   "stone", "dirt", "grass", "sand", "sandstone", "gravel", "snow",
-  "oak_log", "birch_log", "spruce_log", "oak_leaves", "birch_leaves", "spruce_leaves",
+  "marble", "oak_log", "birch_log", "spruce_log", "oak_leaves", "birch_leaves", "spruce_leaves",
   "coal_ore", "iron_ore", "gold_ore", "lapis_ore", "redstone_ore", "diamond_ore", "emerald_ore",
 ];
 export const HOTBAR = ["stone", "dirt", "grass", "oak_log", "oak_leaves", "sand", "sandstone", "gravel", "snow"];
@@ -24,6 +24,49 @@ const STONE_LIKE = new Set(["stone", "bedrock", ...ORE_NAMES]);
 // Breaking a block gives back this item. Missing key = the block itself; null = nothing.
 const DROPS = { grass: "dirt", bedrock: null, oak_leaves: null, birch_leaves: null, spruce_leaves: null };
 const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+// The monument: a plateau with a cliff face toward the spawn, carrying the name in marble.
+// The same numbers and font are in blender/mc/core.py.
+export const MONUMENT = { x0: 6, width: 84, z0: 60, depth: 8, top: 38, ring: 18, lineTops: [34, 26],
+  lines: ["MRINALL SAMAL", "EDITION"] };
+const GLYPHS = {
+  M: ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+  R: ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+  I: [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+  N: ["#...#", "##..#", "#.#.#", "#.#.#", "#..##", "#...#", "#...#"],
+  A: [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+  L: ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+  S: [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+  E: ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+  D: ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+  T: ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+  O: [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+};
+
+const inMonumentArea = (x, z) =>
+  x >= MONUMENT.x0 - 2 && x < MONUMENT.x0 + MONUMENT.width + 2 && z >= MONUMENT.z0 - 2 && z < MONUMENT.z0 + MONUMENT.depth;
+
+// Cells of the lettering on the monument's front face (z = z0). Letters are 5x7 with one
+// column between them; a space is four columns wide. The line is centred on the face.
+export function monumentCells() {
+  const cells = [];
+  MONUMENT.lines.forEach((line, li) => {
+    const width = [...line].reduce((w, ch) => w + (ch === " " ? 4 : 6), 0) - 1;
+    let cx = MONUMENT.x0 + Math.floor((MONUMENT.width - width) / 2);
+    for (const ch of line) {
+      if (ch !== " ") {
+        const g = GLYPHS[ch];
+        for (let r = 0; r < 7; r++) {
+          for (let c = 0; c < 5; c++) {
+            if (g[r][c] === "#") cells.push([cx + c, MONUMENT.lineTops[li] - r, MONUMENT.z0]);
+          }
+        }
+      }
+      cx += ch === " " ? 4 : 6;
+    }
+  });
+  return cells;
+}
 
 // Player: same numbers as blender/mc/character.py
 export const PLAYER_CONST = {
@@ -164,6 +207,12 @@ export function generateWorld(cfg = CONFIG) {
     }
   }
 
+  for (let x = MONUMENT.x0 - 2; x < MONUMENT.x0 + MONUMENT.width + 2; x++) {
+    for (let z = MONUMENT.z0 - 2; z < MONUMENT.z0 + MONUMENT.depth; z++) {
+      heights.set(x * 1000 + z, z >= MONUMENT.z0 ? MONUMENT.top : MONUMENT.ring);
+    }
+  }
+
   // columns: biome and surface blocks. Steep slopes expose stone, low land becomes beach
   const cols = new Map();
   for (let x = 0; x < sx; x++) {
@@ -200,6 +249,8 @@ export function generateWorld(cfg = CONFIG) {
     }
   }
 
+  for (const [x, y, z] of monumentCells()) grid.set(key(x, y, z), "marble");
+
   // ores: one hash per stone voxel, cumulative probability bands
   const ORES = [["coal_ore", 0.035, 40], ["iron_ore", 0.020, 28], ["redstone_ore", 0.008, 16],
     ["lapis_ore", 0.004, 14], ["gold_ore", 0.004, 14], ["diamond_ore", 0.0025, 10],
@@ -221,7 +272,7 @@ export function generateWorld(cfg = CONFIG) {
   const carved = [];
   for (const [k, b] of Array.from(grid.entries())) {
     const [x, y, z] = unkey(k);
-    if (b === "bedrock" || y < 2 || y > cols.get(x * 1000 + z)[0] - 4) continue;
+    if (b === "bedrock" || y < 2 || y > cols.get(x * 1000 + z)[0] - 4 || inMonumentArea(x, z)) continue;
     if (fbm(x / 9.0, y / 7.0, z / 9.0, sd(8), 2) > 0.60) {
       if (y <= lavaY) grid.set(k, "lava");
       else { grid.delete(k); carved.push([x, y, z]); }

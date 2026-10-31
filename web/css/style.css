@@ -37,6 +37,15 @@ html, body {
 }
 #loading[hidden] { display: none; }
 
+#underwater {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(rgba(10, 70, 100, 0.28), rgba(4, 36, 62, 0.42));
+  pointer-events: none;
+  z-index: 1;
+}
+#underwater[hidden] { display: none; }
+
 #crosshair {
   position: fixed;
   left: 50%;

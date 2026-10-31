@@ -15,6 +15,7 @@ const TILES = {
   sandstone: { base: [0.82, 0.74, 0.54], speck: [0.62, 0.53, 0.32], density: 0.2 },
   gravel: { base: [0.52, 0.50, 0.48], speck: [0.72, 0.70, 0.67], density: 0.35 },
   snow: { base: [0.96, 0.97, 1.0], speck: [0.82, 0.86, 0.95], density: 0.1 },
+  marble: { base: [0.90, 0.90, 0.88], speck: [0.78, 0.78, 0.76], density: 0.12 },
   log_top: { base: [0.62, 0.50, 0.32], ring: true },
   oak_bark: { base: [0.40, 0.29, 0.16], stripes: true },
   birch_bark: { base: [0.92, 0.91, 0.86], speck: [0.22, 0.21, 0.20], density: 0.18 },

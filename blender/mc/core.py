@@ -111,6 +111,8 @@ BLOCKS = {
                           speck=(0.27, 0.21, 0.11), density=0.20),
     "gravel":        dict(color=(0.14, 0.13, 0.12), rough=0.95, bump=0.50, scale=40.0,
                           speck=(0.36, 0.34, 0.32), density=0.35),
+    "marble":        dict(color=(0.78, 0.78, 0.76), rough=0.35, bump=0.12,
+                          speck=(0.60, 0.60, 0.58), density=0.12),
     "snow":          dict(color=(0.78, 0.82, 0.88), rough=0.45, bump=0.10, sss=0.2,
                           sss_radius=(0.8, 0.85, 1.0), speck=(0.60, 0.70, 0.85), density=0.10),
     "oak_log":       dict(color=(0.13, 0.08, 0.04), rough=0.70, bump=0.40, scale=24.0,
@@ -200,6 +202,46 @@ def _fbm(x, y, z, seed, octaves=3):
 
 
 # ----------------------------------------------------------------- terrain generation
+# The monument: a plateau with a cliff face toward the spawn, carrying the name in marble.
+# Same numbers and font as web/js/world.js.
+MON = dict(x0=6, width=84, z0=60, depth=8, top=38, ring=18, line_tops=[34, 26],
+           lines=["MRINALL SAMAL", "EDITION"])
+GLYPHS = {
+    "M": ["#...#", "##.##", "#.#.#", "#.#.#", "#...#", "#...#", "#...#"],
+    "R": ["####.", "#...#", "#...#", "####.", "#.#..", "#..#.", "#...#"],
+    "I": [".###.", "..#..", "..#..", "..#..", "..#..", "..#..", ".###."],
+    "N": ["#...#", "##..#", "#.#.#", "#.#.#", "#..##", "#...#", "#...#"],
+    "A": [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"],
+    "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
+    "S": [".####", "#....", "#....", ".###.", "....#", "....#", "####."],
+    "E": ["#####", "#....", "#....", "####.", "#....", "#....", "#####"],
+    "D": ["####.", "#...#", "#...#", "#...#", "#...#", "#...#", "####."],
+    "T": ["#####", "..#..", "..#..", "..#..", "..#..", "..#..", "..#.."],
+    "O": [".###.", "#...#", "#...#", "#...#", "#...#", "#...#", ".###."],
+}
+
+
+def in_monument_area(x, z):
+    return MON["x0"] - 2 <= x < MON["x0"] + MON["width"] + 2 and MON["z0"] - 2 <= z < MON["z0"] + MON["depth"]
+
+
+def monument_cells():
+    """Cells of the lettering on the front face (z = z0). 5x7 letters, one column apart,
+    a space four columns wide, each line centred on the face."""
+    cells = []
+    for li, line in enumerate(MON["lines"]):
+        width = sum(4 if ch == " " else 6 for ch in line) - 1
+        cx = MON["x0"] + (MON["width"] - width) // 2
+        for ch in line:
+            if ch != " ":
+                for r, row in enumerate(GLYPHS[ch]):
+                    for c, bit in enumerate(row):
+                        if bit == "#":
+                            cells.append((cx + c, MON["line_tops"][li] - r, MON["z0"]))
+            cx += 4 if ch == " " else 6
+    return cells
+
+
 def generate_world(cfg):
     """Seeded voxel grid. Keys are Minecraft (x, y, z), y up. Returns grid, cols, extra."""
     S, sx, sy, sz = cfg["seed"], cfg["size_x"], cfg["size_y"], cfg["size_z"]
@@ -223,6 +265,10 @@ def generate_world(cfg):
             if abs(_fbm(wx / 70.0, 110.0, wz / 70.0, sd(5), 3) - 0.5) < 0.006:
                 h = min(h, sea - 3.0)                  # river channel, filled with water below
             heights[(x, z)] = max(2, min(sy - 6, int(h)))
+
+    for x in range(MON["x0"] - 2, MON["x0"] + MON["width"] + 2):
+        for z in range(MON["z0"] - 2, MON["z0"] + MON["depth"]):
+            heights[(x, z)] = MON["top"] if z >= MON["z0"] else MON["ring"]
 
     # columns: biome and surface blocks. Steep slopes expose stone, low land becomes beach
     cols = {}
@@ -264,6 +310,9 @@ def generate_world(cfg):
             else:
                 grid[(x, y, z)] = "stone"
 
+    for cell in monument_cells():
+        grid[cell] = "marble"
+
     # ores: one hash per stone voxel, cumulative probability bands
     ORES = [("coal_ore", 0.035, 40), ("iron_ore", 0.020, 28), ("redstone_ore", 0.008, 16),
             ("lapis_ore", 0.004, 14), ("gold_ore", 0.004, 14), ("diamond_ore", 0.0025, 10),
@@ -283,7 +332,7 @@ def generate_world(cfg):
     # caves: 3D noise carve; cave floors at or below lava_level fill with lava
     carved = []
     for (x, y, z), b in list(grid.items()):
-        if b == "bedrock" or y < 2 or y > cols[(x, z)][0] - 4:
+        if b == "bedrock" or y < 2 or y > cols[(x, z)][0] - 4 or in_monument_area(x, z):
             continue
         if _fbm(x / 9.0, y / 7.0, z / 9.0, sd(8), 2) > 0.60:
             if y <= lava_y:

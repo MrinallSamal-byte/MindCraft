@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { PyRandom } from "../js/random.js";
 import {
   CONFIG, noise, generateWorld, createWorld, blockAt, setBlock, breakBlock, placeBlock,
-  playerUpdate, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks,
+  playerUpdate, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks, monumentCells,
 } from "../js/world.js";
 
 const sd = (k) => CONFIG.seed * 1000 + k * 7919;   // the seed of noise field k in core.py
@@ -35,15 +35,25 @@ test("noise matches core.py", () => {
 
 test("generated world matches the Blender build (same seed)", () => {
   const w = generateWorld(CONFIG);
-  assert.equal(w.grid.size, 183073);
-  assert.equal(w.trees, 65);
-  assert.deepEqual(w.biomes, { ocean: 1536, plains: 2990, mountain: 1464, forest: 995, desert: 2231 });
+  assert.equal(w.grid.size, 196189);
+  assert.equal(w.trees, 62);
+  assert.deepEqual(w.biomes, { ocean: 1295, plains: 2817, mountain: 2011, forest: 1005, desert: 2088 });
   const counts = Object.fromEntries(Object.entries(w.props).filter(([, v]) => v.length).map(([k, v]) => [k, v.length]));
   assert.deepEqual(counts, {
-    tall_grass: 491, flower_yellow: 67, flower_red: 34, flower_blue: 26, mushroom_red: 10,
-    mushroom_brown: 18, boulder: 16, cactus: 39, dead_bush: 59, sugar_cane: 16, lily_pad: 24,
-    stalactite: 154, stalagmite: 195, torch: 11,
+    tall_grass: 468, flower_yellow: 49, flower_red: 19, flower_blue: 14, mushroom_red: 13,
+    mushroom_brown: 13, boulder: 11, cactus: 34, dead_bush: 48, sugar_cane: 21, lily_pad: 23,
+    stalactite: 151, stalagmite: 147, torch: 13,
   });
+});
+
+test("the monument's name is carved in marble on the cliff face, with air in front", () => {
+  const w = createWorld();
+  const cells = monumentCells();
+  assert.equal(cells.length, 288, "letter cells");
+  for (const [x, y, z] of cells) {
+    assert.equal(blockAt(w, x, y, z), "marble", `letter at ${x},${y},${z}`);
+    assert.equal(blockAt(w, x, y, z - 1), undefined, `air in front of ${x},${y},${z}`);
+  }
 });
 
 test("the player spawns on grass in the middle of the world", () => {

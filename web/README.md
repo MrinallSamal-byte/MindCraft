@@ -6,6 +6,8 @@ props (checked against the Blender build; see `tests/world.test.mjs`).
 
 Walk, jump, break and place blocks, choose from a hotbar. Your changes are saved in your browser.
 
+Look north from the spawn point: a plateau rises with **MRINALL SAMAL / EDITION** carved in marble on its face.
+
 ## Play it locally
 
 The page uses ES modules, so it must be served over HTTP (opening `index.html` from disk will not work):
@@ -80,5 +82,7 @@ break and place, prop support, gravity, jumps, walls, and save and reload.
 - First-person only. The Blender scene has a visible character model.
 - Textures are drawn procedurally at runtime, not LabPBR packs. No caustics, subsurface or volumetric fog.
 - Fog is simple distance fog. There are no shadows, and torches have no light sources.
-- Plants are crossed planes, and water is a transparent sheet, to keep the page fast.
+- Plants are crossed planes, to keep the page fast.
+- Water moves in waves, catches the sun, and turns blue with short visibility when you go under it.
+- Clouds and a sun drift in the sky. The sea runs to the horizon.
 - Rendering is tuned for a desktop browser.

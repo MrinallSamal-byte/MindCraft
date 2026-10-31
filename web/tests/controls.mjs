@@ -53,7 +53,8 @@ const check = (name, ok, detail = "") => { results.push(ok); console.log(`${ok ?
 await page.goto(url, { waitUntil: "load" });
 await page.waitForFunction(() => globalThis.mindcraft, { timeout: 120000 });
 await page.mouse.click(640, 360);                       // start: pointer lock
-await pause(600);
+await page.waitForFunction(() => document.pointerLockElement?.id === "game" && document.getElementById("overlay").hidden,
+  { timeout: 15000 }).catch(() => {});   // the game updates this on a frame, so allow a few seconds
 const locked = await page.evaluate(() => document.pointerLockElement?.id === "game");
 check("the start click locks the mouse", locked);
 
@@ -100,13 +101,13 @@ await pause(400);
 const shown = await page.evaluate(() => !document.getElementById("overlay").hidden);
 check("Esc shows the start panel again", shown);
 await page.mouse.click(640, 360);
-await pause(500);
+await page.waitForFunction(() => document.pointerLockElement?.id === "game", { timeout: 15000 }).catch(() => {});
 check("clicking again locks the mouse", await page.evaluate(() => document.pointerLockElement?.id === "game"));
 
 // an empty slot says so
 await page.evaluate(() => { globalThis.mindcraft.world.inventory.stone = 0; globalThis.mindcraft.world.selected = 0; });
 await page.evaluate(() => document.dispatchEvent(new MouseEvent("mousedown", { button: 2 })));
-await pause(250);
+await page.waitForFunction(() => document.getElementById("status").textContent.includes("No stone left"), { timeout: 8000 }).catch(() => {});
 const status = await page.evaluate(() => document.getElementById("status").textContent);
 check("an empty slot shows a message", status.includes("No stone left"), `status="${status}"`);
 
