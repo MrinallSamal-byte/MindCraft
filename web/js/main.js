@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { buildAtlas } from "./atlas.js";
 import { WorldRenderer } from "./render.js";
 import {
-  CONFIG, HOTBAR, blockAt, createWorld, playerUpdate, look, actBreak, actPlace,
+  CONFIG, HOTBAR, blockAt, createWorld, playerUpdate, updateFalling, look, actBreak, actPlace,
   selectSlot, saveState, target,
 } from "./world.js";
 
@@ -178,8 +178,10 @@ function frame(now, state) {
   };
   while (state.acc >= STEP) {
     playerUpdate(world, STEP, input);
+    applyChange({ chunks: updateFalling(world, STEP) });
     state.acc -= STEP;
   }
+  renderer.updateFalling(world);
   const underwater = renderer.updateCamera(world);
   $("underwater").hidden = !underwater;
   renderer.updateHeld(HOTBAR[world.selected], world.player.swing);

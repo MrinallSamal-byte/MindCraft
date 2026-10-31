@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { PyRandom } from "../js/random.js";
 import {
   CONFIG, noise, generateWorld, createWorld, blockAt, setBlock, breakBlock, placeBlock,
-  playerUpdate, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks, monumentCells,
+  playerUpdate, updateFalling, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks, monumentCells,
 } from "../js/world.js";
 
 const sd = (k) => CONFIG.seed * 1000 + k * 7919;   // the seed of noise field k in core.py
@@ -54,6 +54,16 @@ test("the monument's name is carved in marble on the cliff face, with air in fro
     assert.equal(blockAt(w, x, y, z), "marble", `letter at ${x},${y},${z}`);
     assert.equal(blockAt(w, x, y, z - 1), undefined, `air in front of ${x},${y},${z}`);
   }
+});
+
+test("the lettering reads left to right for a player at spawn looking north", () => {
+  // Facing +z, the player's right hand is -x (see playerUpdate), so left to right on screen is
+  // decreasing x. The top row of the first line must then spell out the glyphs in reading order.
+  const top = monumentCells().filter(([, y]) => y === 34);
+  const xs = top.map(([x]) => x);
+  let row = "";
+  for (let x = Math.max(...xs); x >= Math.min(...xs); x--) row += top.some(([cx]) => cx === x) ? "#" : ".";
+  assert.equal(row, "#...#.####...###..#...#..###..#.....#..........####..###..#...#..###..#");
 });
 
 test("the player spawns on grass in the middle of the world", () => {
@@ -162,4 +172,83 @@ test("the hotbar keeps a valid selection", () => {
   const w = createWorld();
   assert.equal(selectSlot(w, 99), "snow");
   assert.equal(selectSlot(w, -4), "stone");
+});
+
+// First cell (scanning x, then y, then z) whose block and position satisfy the test.
+function findCell(w, test) {
+  for (let x = 0; x < CONFIG.sizeX; x++) {
+    for (let y = 0; y < CONFIG.sizeY; y++) {
+      for (let z = 0; z < CONFIG.sizeZ; z++) if (test(blockAt(w, x, y, z) ?? "", x, y, z)) return [x, y, z];
+    }
+  }
+  return null;
+}
+
+// A trunk log standing directly on the ground.
+const trunkBase = (w) => findCell(w, (b, x, y, z) =>
+  /_log$/.test(b) && ["grass", "dirt"].includes(blockAt(w, x, y - 1, z)));
+
+const treeBlockCount = (w) => [...w.grid.values()].filter((b) => /_(log|leaves)$/.test(b)).length;
+const logCount = (w) => [...w.grid.values()].filter((b) => /_log$/.test(b)).length;
+
+// Runs the falling groups until they have all landed.
+function settle(w) {
+  for (let i = 0; i < 3000 && w.falling.length; i++) updateFalling(w, 1 / 60);
+}
+
+test("cutting a trunk brings the tree above it down, and every log lands", () => {
+  const w = createWorld();
+  const [x, y, z] = trunkBase(w);
+  const logs = logCount(w), trees = treeBlockCount(w);
+  breakBlock(w, x, y, z);
+  assert.ok(w.falling.length >= 1, "the part above comes loose");
+  assert.equal(blockAt(w, x, y + 1, z), undefined, "that part has left its place");
+  settle(w);
+  assert.equal(w.falling.length, 0, "it lands");
+  assert.equal(logCount(w), logs - 1, "every log is still there, except the one cut");
+  assert.ok(treeBlockCount(w) < trees, "leaves may be crushed under a landing trunk, never added");
+});
+
+test("a trunk with room topples and lies flat on the ground", () => {
+  const w = createWorld();
+  for (let tries = 0; tries < 30; tries++) {
+    const [x, y, z] = trunkBase(w);
+    let above = 0;
+    while (/_log$/.test(blockAt(w, x, y + 1 + above, z) ?? "")) above++;
+    breakBlock(w, x, y, z);
+    const toppled = w.falling.some((f) => f.plan);
+    settle(w);
+    if (!toppled) continue;
+    // The logs that were above the cut now lie along the ground, next to the stump.
+    let lying = 0;
+    for (let dx = -9; dx <= 9; dx++) {
+      for (let dz = -9; dz <= 9; dz++) {
+        for (let dy = -1; dy <= 1; dy++) if (/_log$/.test(blockAt(w, x + dx, y + dy, z + dz) ?? "")) lying++;
+      }
+    }
+    assert.ok(lying >= above, `${lying} logs lie near the stump, expected at least ${above}`);
+    return;
+  }
+  assert.fail("no trunk toppled");
+});
+
+test("a tree still in the air is saved where it will land", () => {
+  const w = createWorld();
+  const [x, y, z] = trunkBase(w);
+  const logs = logCount(w);
+  breakBlock(w, x, y, z);
+  for (let i = 0; i < 5; i++) updateFalling(w, 1 / 60);
+  assert.ok(w.falling.length >= 1, "still falling");
+  const saved = JSON.parse(JSON.stringify(saveState(w)));
+  const again = createWorld(CONFIG, saved);
+  assert.equal(logCount(again), logs - 1, "no log is lost on reload");
+});
+
+test("breaking a leaf does not drop anything", () => {
+  const w = createWorld();
+  const [x, y, z] = findCell(w, (b) => b.endsWith("_leaves"));
+  const before = treeBlockCount(w);
+  breakBlock(w, x, y, z);
+  assert.equal(w.falling.length, 0);
+  assert.equal(treeBlockCount(w), before - 1);
 });

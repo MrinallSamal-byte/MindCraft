@@ -48,21 +48,24 @@ const inMonumentArea = (x, z) =>
 
 // Cells of the lettering on the monument's front face (z = z0). Letters are 5x7 with one
 // column between them; a space is four columns wide. The line is centred on the face.
+// The text is read by a player at spawn looking north (+z). Their right hand is -x (see the
+// right vector in world.js), so the text runs toward -x: column u sits at x = x1 - u.
 export function monumentCells() {
   const cells = [];
+  const x1 = MONUMENT.x0 + MONUMENT.width - 1;
   MONUMENT.lines.forEach((line, li) => {
     const width = [...line].reduce((w, ch) => w + (ch === " " ? 4 : 6), 0) - 1;
-    let cx = MONUMENT.x0 + Math.floor((MONUMENT.width - width) / 2);
+    let u = Math.floor((MONUMENT.width - width) / 2);
     for (const ch of line) {
       if (ch !== " ") {
         const g = GLYPHS[ch];
         for (let r = 0; r < 7; r++) {
           for (let c = 0; c < 5; c++) {
-            if (g[r][c] === "#") cells.push([cx + c, MONUMENT.lineTops[li] - r, MONUMENT.z0]);
+            if (g[r][c] === "#") cells.push([x1 - (u + c), MONUMENT.lineTops[li] - r, MONUMENT.z0]);
           }
         }
       }
-      cx += ch === " " ? 4 : 6;
+      u += ch === " " ? 4 : 6;
     }
   });
   return cells;
@@ -353,6 +356,7 @@ export function createWorld(cfg = CONFIG, saved = null) {
     props: gen.props,                 // kind -> [[x, y, z], ...] (anchors)
     inventory: {},
     changed: new Map(),       // cell key -> block name or null, every edit so far
+    falling: [],              // tree groups cut loose and still in the air (see updateFalling)
     selected: 0,
     player: null,
     stats: { trees: gen.trees, biomes: gen.biomes },
@@ -463,7 +467,246 @@ export function breakBlock(world, x, y, z) {
   const drop = b in DROPS ? DROPS[b] : b;
   if (drop) world.inventory[drop] = (world.inventory[drop] || 0) + 1;
   world.player.swing = PLAYER_CONST.swingTime;
-  return { block: b, ...change };
+  const chunks = new Set(change.chunks);
+  if (LOGS.has(b)) for (const c of detachTree(world, x, y, z)) chunks.add(c);
+  return { block: b, chunks, removedProps: change.removedProps };
+}
+
+// ----------------------------------------------------------------- falling trees
+// A trunk holds the tree up: a log stays while it rests on something solid, or on a log that does.
+// Leaves are too light to hold anything. When a log is broken, every log group that loses that
+// support comes loose. A group topples away from the player and lies on the ground when the space
+// allows; otherwise it drops straight down. The leaves that hang from it fall where they are, and
+// pile up on the ground. A falling group is kept out of the grid until it lands, then its blocks
+// are written back.
+const LOGS = new Set(["oak_log", "birch_log", "spruce_log"]);
+const LEAVES = new Set(["oak_leaves", "birch_leaves", "spruce_leaves"]);
+const MAX_TREE_CELLS = 2000;   // bigger groups stay put rather than being simulated
+const LEAF_REACH = 3;          // the widest crown (spruce) reaches 3 blocks from its trunk
+const HALF_PI = Math.PI / 2;
+const TOPPLE_START = 0.05;     // a cut trunk is never quite upright, so it starts to lean
+const SWEEP_STEPS = 16;        // points along a topple that are checked for obstacles
+
+// Cells of the given kinds joined to (x, y, z) through cells of those kinds. Null when too big.
+function joined(world, x, y, z, kinds, seen) {
+  const group = [[x, y, z]];
+  const todo = [[x, y, z]];
+  seen.add(key(x, y, z));
+  while (todo.length) {
+    const [cx, cy, cz] = todo.pop();
+    for (const [dx, dy, dz] of D6) {
+      const nx = cx + dx, ny = cy + dy, nz = cz + dz;
+      const k = key(nx, ny, nz);
+      if (seen.has(k) || !kinds.has(world.grid.get(k))) continue;
+      seen.add(k);
+      group.push([nx, ny, nz]);
+      todo.push([nx, ny, nz]);
+      if (group.length > MAX_TREE_CELLS) return null;
+    }
+  }
+  return group;
+}
+
+// A log group is held up when one of its logs rests on something solid that is not tree.
+function logsHeld(world, group) {
+  return group.some(([x, y, z]) => {
+    const below = world.grid.get(key(x, y - 1, z));
+    return below !== undefined && !LIQUID.has(below) && !LOGS.has(below) && !LEAVES.has(below);
+  });
+}
+
+// A leaf stays put while it touches a log that is not falling.
+function touchesStayingLog(world, x, y, z, falling) {
+  return D6.some(([dx, dy, dz]) => {
+    const k = key(x + dx, y + dy, z + dz);
+    return LOGS.has(world.grid.get(k)) && !falling.has(k);
+  });
+}
+
+// Solid for a falling block: terrain and placed blocks, the cells in `landed` (blocks that came to
+// rest earlier in the same pass) and the player's body.
+function blocksFall(world, x, y, z, landed) {
+  const b = world.grid.get(key(x, y, z));
+  return (b !== undefined && !LIQUID.has(b)) || (landed !== null && landed.has(key(x, y, z))) ||
+    playerOverlaps(world, x, y, z);
+}
+
+// Whole cells a group can still drop straight down. In each column it stops above the first solid
+// block, the player's body or the bottom of the world.
+function fallRoom(world, cells, landed = null) {
+  let room = Infinity;
+  for (const [x, y, z] of cells) {
+    let cy = y - 1;
+    while (cy >= 0 && !blocksFall(world, x, cy, z, landed)) cy--;
+    room = Math.min(room, y - 1 - cy);
+  }
+  return room;
+}
+
+// Units land lowest first, so a unit never lands in a cell that a lower unit is about to fill.
+const lowest = (f) => Math.min(...f.cells.map(([, y]) => y));
+
+// Something a log can rest on: any solid block except leaves, which are too light to hold one.
+function supports(world, x, y, z) {
+  const b = world.grid.get(key(x, y, z));
+  return b !== undefined && !LIQUID.has(b) && !LEAVES.has(b);
+}
+
+// Blocks a toppling log: the player and anything solid, except grass and leaves, which the log crushes.
+function blockedForTopple(world, x, y, z) {
+  if (playerOverlaps(world, x, y, z)) return true;
+  const b = world.grid.get(key(x, y, z));
+  return b !== undefined && !LIQUID.has(b) && b !== "grass" && !LEAVES.has(b);
+}
+
+// Plans how a group of logs topples. It pivots on the bottom edge of its lowest log and swings
+// toward a horizontal direction, away from the player first. Returns null when no direction is
+// clear. `logs` are [x, y, z, name] and must already be out of the grid.
+function planTopple(world, logs) {
+  const low = logs.reduce((a, b) => (b[1] < a[1] ? b : a));
+  const pl = world.player.pos;
+  const vx = low[0] + 0.5 - pl[0], vz = low[2] + 0.5 - pl[2];
+  const [ax, az] = Math.abs(vx) >= Math.abs(vz) ? [Math.sign(vx) || 1, 0] : [0, Math.sign(vz) || 1];
+  for (const [dx, dz] of [[ax, az], [-az, ax], [az, -ax], [-ax, -az]]) {
+    const topple = tryTopple(world, logs, low, dx, dz);
+    if (topple) return topple;
+  }
+  return null;
+}
+
+// One direction for planTopple. Returns the topple fields of a falling unit, or null if blocked.
+function tryTopple(world, logs, low, dx, dz) {
+  const px = low[0] + 0.5 + 0.5 * dx, py = low[1], pz = low[2] + 0.5 + 0.5 * dz;
+  // A block as [s, u]: its distance along the fall direction and its height above the pivot.
+  const rel = ([x, y, z]) => [(x + 0.5 - px) * dx + (z + 0.5 - pz) * dz, y + 0.5 - py];
+  const length = Math.max(...logs.map((c) => rel(c)[1])) + 0.5;
+  // Sweep the logs through the fall: none may meet something solid or the player.
+  for (let i = 1; i <= SWEEP_STEPS; i++) {
+    const th = HALF_PI * (i / SWEEP_STEPS), sn = Math.sin(th), cs = Math.cos(th);
+    for (const c of logs) {
+      const [s, u] = rel(c);
+      const si = s * cs + u * sn, ui = u * cs - s * sn;
+      if (blockedForTopple(world, Math.floor(px + si * dx), Math.floor(py + ui), Math.floor(pz + si * dz))) return null;
+    }
+  }
+  // A straight log rests on the highest ground under it, so the whole group settles at that height.
+  let shift = -Infinity;
+  for (const c of logs) {
+    const [s, u] = rel(c);
+    const x = Math.floor(px + u * dx), y = Math.floor(py - s), z = Math.floor(pz + u * dz);
+    let cy = y - 1;
+    while (cy >= 0 && !supports(world, x, cy, z)) cy--;
+    if (cy < 0) return null;
+    shift = Math.max(shift, cy + 1 - y);
+  }
+  if (shift < -3 || shift > 2) return null;
+  // Where each log lies once the group is flat: its height becomes its distance out along the fall.
+  const plan = logs.map(([x, y, z, name]) => {
+    const [s, u] = rel([x, y, z]);
+    return { x: Math.floor(px + u * dx), y: Math.floor(py - s) + shift, z: Math.floor(pz + u * dz), name };
+  });
+  // Logs of trees that touch each other can land on the same cell; such a group cannot lie flat.
+  if (new Set(plan.map((p) => key(p.x, p.y, p.z))).size !== plan.length) return null;
+  for (const p of plan) {
+    if (!inBounds(world, p.x, p.y, p.z) || blockedForTopple(world, p.x, p.y, p.z)) return null;
+  }
+  return { plan, pivot: [px, py, pz], dir: [dx, 0, dz], angle: TOPPLE_START, omega: 0, k: 1.5 * P.gravity / length };
+}
+
+// Loosens the parts of the tree next to (x, y, z) that have lost their support and queues them as
+// falling units. Returns the chunks that must be re-meshed.
+function detachTree(world, x, y, z) {
+  const seen = new Set();
+  const groups = [];
+  for (const [dx, dy, dz] of D6) {
+    const nx = x + dx, ny = y + dy, nz = z + dz;
+    const k = key(nx, ny, nz);
+    if (seen.has(k) || !LOGS.has(world.grid.get(k))) continue;
+    const logs = joined(world, nx, ny, nz, LOGS, seen);
+    if (logs && !logsHeld(world, logs)) groups.push(logs);
+  }
+  if (groups.length === 0) return new Set();
+  // Leaves hanging from the falling logs come loose too, and the leaves hanging from those, and so on.
+  const falling = new Set();
+  for (const logs of groups) for (const [gx, gy, gz] of logs) falling.add(key(gx, gy, gz));
+  const leaves = [];
+  for (const logs of groups) {
+    const queue = [...logs];
+    for (let i = 0; i < queue.length; i++) {
+      const [cx, cy, cz] = queue[i];
+      for (const [dx, dy, dz] of D6) {
+        const nx = cx + dx, ny = cy + dy, nz = cz + dz;
+        const k = key(nx, ny, nz);
+        if (falling.has(k) || !LEAVES.has(world.grid.get(k))) continue;
+        if (Math.abs(nx - x) > LEAF_REACH || Math.abs(nz - z) > LEAF_REACH || touchesStayingLog(world, nx, ny, nz, falling)) {
+          continue;
+        }
+        falling.add(k);
+        queue.push([nx, ny, nz]);
+        leaves.push([nx, ny, nz]);
+      }
+    }
+  }
+  const chunks = new Set();
+  const remove = (cells) => {
+    for (const [gx, gy, gz] of cells) {
+      const r = setBlock(world, gx, gy, gz, null);
+      if (r) for (const c of r.chunks) chunks.add(c);
+    }
+  };
+  // Named before removal, so each falling block keeps its block type.
+  const named = (cells) => cells.map(([gx, gy, gz]) => [gx, gy, gz, world.grid.get(key(gx, gy, gz))]);
+  const leafCells = named(leaves);
+  remove(leaves);
+  for (const leaf of leafCells) world.falling.push({ cells: [leaf], fall: 0, vy: 0 });
+  for (const logs of groups) {
+    const logCells = named(logs);
+    remove(logs);
+    // Planned after the removal, so the group's own logs do not block its fall.
+    const topple = planTopple(world, logCells);
+    world.falling.push(topple ? { cells: logCells, ...topple } : { cells: logCells, fall: 0, vy: 0 });
+  }
+  return chunks;
+}
+
+// A group that drops straight down. It falls under gravity until it reaches the room it has.
+function dropStep(world, f, dt, chunks) {
+  f.vy += P.gravity * dt;
+  const step = f.vy * dt;
+  const room = fallRoom(world, f.cells);
+  if (f.fall + step < room) {
+    f.fall += step;
+    return true;
+  }
+  for (const [x, y, z, name] of f.cells) {
+    const r = setBlock(world, x, y - room, z, name);
+    if (r) for (const c of r.chunks) chunks.add(c);
+  }
+  return false;
+}
+
+// A group that topples. It swings toward the ground under gravity until it lies flat, then its logs
+// are placed. They wait while something solid is in the way.
+function toppleStep(world, f, dt, chunks) {
+  if (f.angle < HALF_PI) {
+    f.omega += f.k * Math.sin(f.angle) * dt;
+    f.angle = Math.min(HALF_PI, f.angle + f.omega * dt);
+    if (f.angle < HALF_PI) return true;
+  }
+  if (f.plan.some((c) => blockedForTopple(world, c.x, c.y, c.z))) return true;
+  for (const c of f.plan) {
+    const r = setBlock(world, c.x, c.y, c.z, c.name);
+    if (r) for (const k of r.chunks) chunks.add(k);
+  }
+  return false;
+}
+
+// Advances the falling groups by dt seconds. Returns the chunks that must be re-meshed.
+export function updateFalling(world, dt) {
+  const chunks = new Set();
+  world.falling.sort((a, b) => lowest(a) - lowest(b));
+  world.falling = world.falling.filter((f) => (f.plan ? toppleStep(world, f, dt, chunks) : dropStep(world, f, dt, chunks)));
+  return chunks;
 }
 
 export function placeBlock(world, x, y, z, name) {
@@ -621,6 +864,23 @@ export function selectSlot(world, i) {
 export function saveState(world) {
   const edits = [];
   for (const [k, name] of world.changed) edits.push([...unkey(k), name]);
+  // Units still in the air are saved where they will land, lowest first as in updateFalling,
+  // so a reload does not lose them.
+  const landed = new Set();
+  for (const f of [...world.falling].sort((a, b) => lowest(a) - lowest(b))) {
+    if (f.plan) {
+      for (const c of f.plan) {
+        edits.push([c.x, c.y, c.z, c.name]);
+        landed.add(key(c.x, c.y, c.z));
+      }
+    } else {
+      const room = fallRoom(world, f.cells, landed);
+      for (const [x, y, z, name] of f.cells) {
+        edits.push([x, y - room, z, name]);
+        landed.add(key(x, y - room, z));
+      }
+    }
+  }
   const p = world.player;
   return { version: 1, seed: world.cfg.seed, edits, inventory: world.inventory,
     player: { pos: p.pos, vy: 0, yaw: p.yaw, pitch: p.pitch, onGround: p.onGround } };

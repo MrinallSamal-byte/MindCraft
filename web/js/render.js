@@ -113,6 +113,9 @@ export class WorldRenderer {
     this.chunks = new Map();                       // "cx,cz" -> THREE.Group
     this.chunkGroup = new THREE.Group();
     this.scene.add(this.chunkGroup);
+    this.falling = new Map();                      // falling tree group (world.falling entry) -> THREE.Mesh
+    this.fallingGroup = new THREE.Group();
+    this.scene.add(this.fallingGroup);
     this.held = null;
     this.heldTile = null;
   }
@@ -349,6 +352,42 @@ export class WorldRenderer {
     const cs = world.cfg.chunk;
     for (let cx = 0; cx < Math.ceil(world.cfg.sizeX / cs); cx++) {
       for (let cz = 0; cz < Math.ceil(world.cfg.sizeZ / cs); cz++) this.setChunk(world, cx, cz);
+    }
+  }
+
+  // Falling tree groups: one object per group. A toppling group turns about its pivot; a dropping
+  // group moves down by how far it has fallen. The object is removed once it leaves world.falling.
+  updateFalling(world) {
+    for (const [f, obj] of this.falling) {
+      if (world.falling.includes(f)) continue;
+      this.fallingGroup.remove(obj);
+      obj.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+      this.falling.delete(f);
+    }
+    for (const f of world.falling) {
+      let obj = this.falling.get(f);
+      if (!obj) {
+        const buf = new Buf();
+        for (const [x, y, z, name] of f.cells) {
+          for (const d of D6) this.addFace(buf, [x, y, z], [1, 1, 1], d, faceTile(name, d));
+        }
+        // The geometry stays in world coordinates; a toppling group is offset so that its pivot is the origin.
+        const mesh = new THREE.Mesh(buf.geometry(), this.mats.solid);
+        obj = new THREE.Group();
+        if (f.pivot) {
+          obj.position.set(f.pivot[0], f.pivot[1], f.pivot[2]);
+          mesh.position.set(-f.pivot[0], -f.pivot[1], -f.pivot[2]);
+        }
+        obj.add(mesh);
+        this.fallingGroup.add(obj);
+        this.falling.set(f, obj);
+      }
+      if (f.pivot) {
+        // Turning about (dz, 0, -dx) moves the top of the group toward the fall direction (dx, 0, dz).
+        obj.quaternion.setFromAxisAngle(new THREE.Vector3(f.dir[2], 0, -f.dir[0]), f.angle);
+      } else {
+        obj.position.y = -f.fall;
+      }
     }
   }
 
