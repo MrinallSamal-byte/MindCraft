@@ -15,10 +15,12 @@ Live session (MCP): exec this file into a namespace, call load(ns), set CFG if n
 import math
 import os
 import sys
+import tempfile
 
 BASE = os.path.dirname(os.path.abspath(globals().get("__file__", "/home/mrinall-samal/Project-v2/mindcraft/blender/mc/run.py")))
 MODULES = ("core.py", "region.py", "scene.py", "character.py")
-SCRATCH = "/tmp/claude-1000/-home-mrinall-samal-Project-v2-mindcraft/2576ddbb-c06a-497a-b36c-e9fb919a054c/scratchpad"
+SCRATCH = os.path.join(tempfile.gettempdir(), "mindcraft_scratch")
+os.makedirs(SCRATCH, exist_ok=True)
 
 
 def load(ns):

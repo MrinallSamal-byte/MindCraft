@@ -263,10 +263,30 @@ test("hard blocks require a hammer and cannot be broken with soft items", () => 
   const refused = breakBlock(w, sx, sy, sz, "dirt");
   assert.deepEqual(refused, { refused: "tool_required", block: "stone", required: "hammer" });
   assert.equal(blockAt(w, sx, sy, sz), "stone");
+  // Attempt with bare hands (null): should ALSO be refused
+  const refusedBare = breakBlock(w, sx, sy, sz, null);
+  assert.deepEqual(refusedBare, { refused: "tool_required", block: "stone", required: "hammer" });
+  assert.equal(blockAt(w, sx, sy, sz), "stone");
   // Attempt with hammer: should succeed
   const allowed = breakBlock(w, sx, sy, sz, "hammer");
   assert.ok(allowed && allowed.block === "stone");
   assert.equal(blockAt(w, sx, sy, sz), undefined);
+});
+
+test("swimming player can step up onto shore blocks", () => {
+  const w = createWorld();
+  // Set up an obstacle at water level
+  w.player.pos = [10.6, 16.0, 10.5];
+  // Put player in water at (10, 16, 10)
+  setBlock(w, 10, 16, 10, "water");
+  // Put a shore block at (11, 16, 10)
+  setBlock(w, 11, 16, 10, "sand");
+  setBlock(w, 11, 17, 10, null); // air above shore
+  w.player.yaw = Math.PI / 2; // looking east (+x)
+  w.player.onGround = false;
+  for (let i = 0; i < 15; i++) playerUpdate(w, 0.05, { fwd: 1 });
+  // Player should step up onto y=17 (top of shore)
+  assert.ok(w.player.pos[1] >= 17.0, `stepped up onto shore, y=${w.player.pos[1]}`);
 });
 
 test("breaking a block adjacent to water below sea level triggers water flow", () => {

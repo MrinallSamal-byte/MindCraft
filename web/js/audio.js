@@ -117,7 +117,12 @@ export function playStep() {
 }
 
 // Jump swoop
+let lastJump = 0;
 export function playJump() {
+  const nowMs = performance.now();
+  if (nowMs - lastJump < 280) return;
+  lastJump = nowMs;
+
   const c = getContext();
   if (!c) return;
   const now = c.currentTime;

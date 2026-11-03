@@ -84,7 +84,7 @@ export function isMonumentCell(x, y, z) {
 // Player: same numbers as blender/mc/character.py
 export const PLAYER_CONST = {
   halfWidth: 0.3, height: 1.8, eye: 1.62,
-  walk: 4.3, sprint: 5.6, jumpV: 8.4, gravity: 32.0, reach: 5.0, swingTime: 0.3,
+  walk: 4.3, sprint: 5.6, jumpV: 8.4, gravity: 32.0, reach: 7.5, swingTime: 0.3,
 };
 
 // ----------------------------------------------------------------- noise (same arithmetic as core.py)
@@ -357,7 +357,7 @@ export function generateWorld(cfg = CONFIG) {
 }
 
 // ----------------------------------------------------------------- the world object
-export function createWorld(cfg = CONFIG, saved = null, { mode = "creative" } = {}) {
+export function createWorld(cfg = CONFIG, saved = null, { mode = "survival" } = {}) {
   const gen = generateWorld(cfg);
   const world = {
     cfg,
@@ -372,8 +372,7 @@ export function createWorld(cfg = CONFIG, saved = null, { mode = "creative" } = 
     stats: { trees: gen.trees, biomes: gen.biomes },
     gameMode: saved?.gameMode || mode,
   };
-  const count = world.gameMode === "survival" ? 0 : 64;
-  for (const name of PLACEABLE) world.inventory[name] = count;
+  for (const name of PLACEABLE) world.inventory[name] = 64;
   world.inventory.hammer = 1;
   if (saved && saved.inventory) Object.assign(world.inventory, saved.inventory);
   if (saved && saved.edits) {
@@ -483,7 +482,7 @@ export function breakBlock(world, x, y, z, heldItem = null, { allowMonument = fa
 
   // Tool requirement: Hard blocks (stone, sandstone, marble, ores) cannot be broken with soft items or bare hand
   if (HARD_BLOCKS.has(b)) {
-    if (heldItem !== null && heldItem !== "hammer") {
+    if (heldItem !== "hammer") {
       return { refused: "tool_required", block: b, required: "hammer" };
     }
   }
@@ -502,7 +501,8 @@ export function breakBlock(world, x, y, z, heldItem = null, { allowMonument = fa
     for (const c of wChange.chunks) chunks.add(c);
     const queue = [[x, y, z]];
     const visited = new Set([key(x, y, z)]);
-    while (queue.length > 0 && queue.length < 64) {
+    let filled = 0;
+    while (queue.length > 0 && filled < 64) {
       const [qx, qy, qz] = queue.shift();
       for (const [dx, dy, dz] of D6) {
         const nx = qx + dx, ny = qy + dy, nz = qz + dz;
@@ -513,6 +513,8 @@ export function breakBlock(world, x, y, z, heldItem = null, { allowMonument = fa
             const flowChange = setBlock(world, nx, ny, nz, "water");
             for (const c of flowChange.chunks) chunks.add(c);
             queue.push([nx, ny, nz]);
+            filled++;
+            if (filled >= 64) break;
           }
         }
       }
@@ -863,8 +865,12 @@ export function playerUpdate(world, dt, { fwd = 0, strafe = 0, jump = false, spr
     nx = Math.max(minBound, Math.min(maxXBound, nx));
     nz = Math.max(minBound, Math.min(maxZBound, nz));
     if (!collides(world, nx, py, nz)) { px = nx; pz = nz; }
-    else if (p.onGround && !collides(world, nx, py + 1.0, nz)) { px = nx; py = py + 1.0; pz = nz; }
+    else if ((p.onGround || submerged) && !collides(world, nx, py + 1.0, nz)) { px = nx; py = py + 1.0; pz = nz; }
   }
+
+  // Ensure boundary clamping is strictly enforced at all times
+  px = Math.max(minBound, Math.min(maxXBound, px));
+  pz = Math.max(minBound, Math.min(maxZBound, pz));
 
   // vertical physics
   if (submerged) {

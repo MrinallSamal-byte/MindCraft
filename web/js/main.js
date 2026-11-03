@@ -200,14 +200,17 @@ function doPlaceBlock() {
     return;
   }
   const hit = target(world);
-  if (!hit || (hit.normal[0] === 0 && hit.normal[1] === 0 && hit.normal[2] === 0)) return;
-  const [x, y, z] = [hit.cell[0] + hit.normal[0], hit.cell[1] + hit.normal[1], hit.cell[2] + hit.normal[2]];
-  const change = placeBlock(world, x, y, z, item);
-  if (change) {
-    applyChange(change);
-    playPlace();
-  } else if ((world.inventory[item] || 0) <= 0) {
-    flash(`No ${pretty(item)} left! Break blocks to gather more.`);
+  let change = null;
+  if (hit && (hit.normal[0] !== 0 || hit.normal[1] !== 0 || hit.normal[2] !== 0)) {
+    const [x, y, z] = [hit.cell[0] + hit.normal[0], hit.cell[1] + hit.normal[1], hit.cell[2] + hit.normal[2]];
+    change = placeBlock(world, x, y, z, item);
+    if (change) {
+      applyChange(change);
+      playPlace();
+    }
+  }
+  if (!change && (world.inventory[item] || 0) <= 0) {
+    flash(`No ${pretty(item)} left`);
   }
 }
 
@@ -437,12 +440,16 @@ function frame(now, state) {
 
   const currentItem = activeItem();
   renderer.updateHeld(currentItem, world.player.swing);
-  updateHighlight();
-
-  // Update placement preview ghost box
-  const hit = target(world);
-  const canPlace = hit && currentItem !== "hammer" && (world.inventory[currentItem] || 0) > 0;
-  renderer.updatePlacementPreview(hit, currentItem, canPlace);
+  if (!locked) {
+    highlight.visible = false;
+    renderer.placementGhost.visible = false;
+  } else {
+    updateHighlight();
+    // Update placement preview ghost box
+    const hit = target(world);
+    const canPlace = hit && currentItem !== "hammer" && (world.inventory[currentItem] || 0) > 0;
+    renderer.updatePlacementPreview(hit, currentItem, canPlace);
+  }
 
   renderer.render();
   updateHud(now, state.hotbar);

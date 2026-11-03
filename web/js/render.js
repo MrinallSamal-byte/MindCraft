@@ -133,6 +133,10 @@ export class WorldRenderer {
       return;
     }
     const [x, y, z] = [hit.cell[0] + hit.normal[0], hit.cell[1] + hit.normal[1], hit.cell[2] + hit.normal[2]];
+    if (x < 0 || x >= 96 || y < 0 || y >= 48 || z < 0 || z >= 96) {
+      this.placementGhost.visible = false;
+      return;
+    }
     this.placementGhost.visible = true;
     this.placementGhost.position.set(x + 0.5, y + 0.5, z + 0.5);
     this.placementGhost.material.color.setHex(isValid ? 0x55ff66 : 0xff4444);
@@ -442,7 +446,7 @@ export class WorldRenderer {
     if (this.heldTile !== block) {
       if (this.held) {
         this.camera.remove(this.held);
-        if (this.held.geometry) this.held.geometry.dispose();
+        this.held.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
       }
       if (block === "hammer") {
         const group = new THREE.Group();

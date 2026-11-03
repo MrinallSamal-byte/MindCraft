@@ -4,7 +4,7 @@
 [![Node.js CI](https://img.shields.io/badge/Node.js-18+-green.svg)](web/package.json)
 [![Three.js](https://img.shields.io/badge/Three.js-0.160.0-black.svg)](https://threejs.org/)
 [![Blender 3D](https://img.shields.io/badge/Blender-5.2+-orange.svg)](https://www.blender.org/)
-[![Tests](https://img.shields.io/badge/Tests-23%2F23%20Passing-brightgreen.svg)](web/tests/world.test.mjs)
+[![Tests](https://img.shields.io/badge/Tests-24%2F24%20Passing-brightgreen.svg)](web/tests/world.test.mjs)
 
 A high-performance, playable Minecraft-style voxel engine featuring twin implementations:
 1. **Interactive Web Engine** (`web/`): Runs directly in any desktop browser via WebGL and Three.js. Includes procedural Mersenne Twister terrain generation, cave networks, biomes, dynamic wave shaders, realistic tree felling physics, synthesized Web Audio sound FX, and local persistence.
