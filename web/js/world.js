@@ -21,6 +21,8 @@ export const PLACEABLE = [
 export const HOTBAR = ["stone", "dirt", "grass", "oak_log", "oak_leaves", "sand", "sandstone", "gravel", "snow"];
 const ORE_NAMES = PLACEABLE.filter((n) => n.endsWith("_ore"));
 const STONE_LIKE = new Set(["stone", "bedrock", ...ORE_NAMES]);
+export const HARD_BLOCKS = new Set(["stone", "sandstone", "marble", ...ORE_NAMES]);
+export const TOOLS = new Set(["hammer"]);
 // Breaking a block gives back this item. Missing key = the block itself; null = nothing.
 const DROPS = { grass: "dirt", bedrock: null, oak_leaves: null, birch_leaves: null, spruce_leaves: null };
 const D6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
@@ -69,6 +71,14 @@ export function monumentCells() {
     }
   });
   return cells;
+}
+
+let _monumentKeys = null;
+export function isMonumentCell(x, y, z) {
+  if (!_monumentKeys) {
+    _monumentKeys = new Set(monumentCells().map(([cx, cy, cz]) => key(cx, cy, cz)));
+  }
+  return _monumentKeys.has(key(x, y, z));
 }
 
 // Player: same numbers as blender/mc/character.py
@@ -347,7 +357,7 @@ export function generateWorld(cfg = CONFIG) {
 }
 
 // ----------------------------------------------------------------- the world object
-export function createWorld(cfg = CONFIG, saved = null) {
+export function createWorld(cfg = CONFIG, saved = null, { mode = "creative" } = {}) {
   const gen = generateWorld(cfg);
   const world = {
     cfg,
@@ -360,8 +370,11 @@ export function createWorld(cfg = CONFIG, saved = null) {
     selected: 0,
     player: null,
     stats: { trees: gen.trees, biomes: gen.biomes },
+    gameMode: saved?.gameMode || mode,
   };
-  for (const name of PLACEABLE) world.inventory[name] = 64;
+  const count = world.gameMode === "survival" ? 0 : 64;
+  for (const name of PLACEABLE) world.inventory[name] = count;
+  world.inventory.hammer = 1;
   if (saved && saved.inventory) Object.assign(world.inventory, saved.inventory);
   if (saved && saved.edits) {
     for (const [x, y, z, name] of saved.edits) {
@@ -460,15 +473,52 @@ export function setBlock(world, x, y, z, name) {
   return { chunks: dirtyChunks(world, x, y, z), removedProps };
 }
 
-export function breakBlock(world, x, y, z) {
+export function breakBlock(world, x, y, z, heldItem = null, { allowMonument = false } = {}) {
   const b = world.grid.get(key(x, y, z));
   if (b === undefined || LIQUID.has(b) || b === "bedrock") return null;
+
+  if (!allowMonument && isMonumentCell(x, y, z)) {
+    return { refused: "monument", block: b };
+  }
+
+  // Tool requirement: Hard blocks (stone, sandstone, marble, ores) cannot be broken with soft items or bare hand
+  if (HARD_BLOCKS.has(b)) {
+    if (heldItem !== null && heldItem !== "hammer") {
+      return { refused: "tool_required", block: b, required: "hammer" };
+    }
+  }
+
   const change = setBlock(world, x, y, z, null);
   const drop = b in DROPS ? DROPS[b] : b;
   if (drop) world.inventory[drop] = (world.inventory[drop] || 0) + 1;
   world.player.swing = PLAYER_CONST.swingTime;
   const chunks = new Set(change.chunks);
   if (LOGS.has(b)) for (const c of detachTree(world, x, y, z)) chunks.add(c);
+
+  // Dynamic water flow: if adjacent to water at or below seaLevel, or water directly above
+  const hasWaterNeighbor = D6.some(([dx, dy, dz]) => world.grid.get(key(x + dx, y + dy, z + dz)) === "water");
+  if ((hasWaterNeighbor && y <= world.cfg.seaLevel) || world.grid.get(key(x, y + 1, z)) === "water") {
+    const wChange = setBlock(world, x, y, z, "water");
+    for (const c of wChange.chunks) chunks.add(c);
+    const queue = [[x, y, z]];
+    const visited = new Set([key(x, y, z)]);
+    while (queue.length > 0 && queue.length < 64) {
+      const [qx, qy, qz] = queue.shift();
+      for (const [dx, dy, dz] of D6) {
+        const nx = qx + dx, ny = qy + dy, nz = qz + dz;
+        const nk = key(nx, ny, nz);
+        if (!visited.has(nk) && inBounds(world, nx, ny, nz) && ny <= world.cfg.seaLevel) {
+          visited.add(nk);
+          if (world.grid.get(nk) === undefined) {
+            const flowChange = setBlock(world, nx, ny, nz, "water");
+            for (const c of flowChange.chunks) chunks.add(c);
+            queue.push([nx, ny, nz]);
+          }
+        }
+      }
+    }
+  }
+
   return { block: b, chunks, removedProps: change.removedProps };
 }
 
@@ -774,29 +824,57 @@ function feetBlocked(world, px, y, pz) {
   return false;
 }
 
+export function inWater(world, px, py, pz) {
+  const hw = P.halfWidth;
+  const minX = Math.floor(px - hw), maxX = Math.floor(px + hw);
+  const minZ = Math.floor(pz - hw), maxZ = Math.floor(pz + hw);
+  const lo = Math.floor(py), hi = Math.floor(py + P.height);
+  for (let cx = minX; cx <= maxX; cx++) {
+    for (let cz = minZ; cz <= maxZ; cz++) {
+      for (let cy = lo; cy <= hi; cy++) {
+        const b = world.grid.get(key(cx, cy, cz));
+        if (b === "water") return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function playerUpdate(world, dt, { fwd = 0, strafe = 0, jump = false, sprint = false } = {}) {
   const p = world.player;
   dt = Math.min(dt, 0.05);
   const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw);
   const rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);   // right = forward x up in this right-handed frame
-  const speed = sprint ? P.sprint : P.walk;
+  const submerged = inWater(world, p.pos[0], p.pos[1], p.pos[2]);
+  const baseSpeed = sprint ? P.sprint : P.walk;
+  const speed = submerged ? baseSpeed * 0.75 : baseSpeed;
   let dx = fx * fwd + rx * strafe, dz = fz * fwd + rz * strafe;
   const n = Math.hypot(dx, dz);
   if (n > 1e-6) { dx = (dx / n) * speed * dt; dz = (dz / n) * speed * dt; } else { dx = 0; dz = 0; }
-  if (jump && p.onGround) p.vy = P.jumpV;
 
   // horizontal, one axis at a time, with a one-block step up
   let [px, py, pz] = p.pos;
+  const minBound = 1.0, maxXBound = world.cfg.sizeX - 1.0, maxZBound = world.cfg.sizeZ - 1.0;
+
   for (const [axis, delta] of [[0, dx], [2, dz]]) {
     if (delta === 0) continue;
-    const nx = axis === 0 ? px + delta : px;
-    const nz = axis === 2 ? pz + delta : pz;
+    let nx = axis === 0 ? px + delta : px;
+    let nz = axis === 2 ? pz + delta : pz;
+    nx = Math.max(minBound, Math.min(maxXBound, nx));
+    nz = Math.max(minBound, Math.min(maxZBound, nz));
     if (!collides(world, nx, py, nz)) { px = nx; pz = nz; }
     else if (p.onGround && !collides(world, nx, py + 1.0, nz)) { px = nx; py = py + 1.0; pz = nz; }
   }
 
-  // vertical
-  p.vy -= P.gravity * dt;
+  // vertical physics
+  if (submerged) {
+    p.vy = Math.max(-2.5, p.vy - 14.0 * dt);
+    if (jump) p.vy = 3.8;       // swim upward
+  } else {
+    if (jump && p.onGround) p.vy = P.jumpV;
+    p.vy -= P.gravity * dt;
+  }
+
   let ny = py + p.vy * dt;
   if (p.vy > 0) {
     if (collides(world, px, ny, pz)) { p.vy = 0; ny = py; }
@@ -809,7 +887,7 @@ export function playerUpdate(world, dt, { fwd = 0, strafe = 0, jump = false, spr
     p.onGround = false;
   }
   p.pos = [px, ny, pz];
-  if (n > 1e-6 && p.onGround) p.walk += speed * dt * 2.4;
+  if (n > 1e-6 && (p.onGround || submerged)) p.walk += speed * dt * 2.4;
   p.swing = Math.max(0, p.swing - dt);
   if (p.pos[1] < -20) spawnPlayer(world);
 }
@@ -841,11 +919,11 @@ function playerOverlaps(world, x, y, z) {
     z + 1 > pz - P.halfWidth && z < pz + P.halfWidth;
 }
 
-export function actBreak(world) {
+export function actBreak(world, heldItem = null) {
   const hit = target(world);
   if (!hit) return null;
   const [x, y, z] = hit.cell;
-  return breakBlock(world, x, y, z);
+  return breakBlock(world, x, y, z, heldItem);
 }
 
 export function actPlace(world) {
@@ -883,6 +961,7 @@ export function saveState(world) {
   }
   const p = world.player;
   return { version: 1, seed: world.cfg.seed, edits, inventory: world.inventory,
+    gameMode: world.gameMode,
     player: { pos: p.pos, vy: 0, yaw: p.yaw, pitch: p.pitch, onGround: p.onGround } };
 }
 

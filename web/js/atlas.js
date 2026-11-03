@@ -36,6 +36,7 @@ const TILES = {
   cactus: { base: [0.20, 0.50, 0.18], speck: [0.08, 0.26, 0.08], density: 0.25 },
   torch_wood: { base: [0.42, 0.28, 0.14], stripes: true },
   torch_flame: { base: [1.0, 0.78, 0.25], speck: [1.0, 0.95, 0.6], density: 0.4 },
+  hammer: { base: [0.65, 0.68, 0.72], shape: "hammer" },
 };
 // Ores: grey stone with a coloured speckle.
 const ORE_COLOURS = {
@@ -94,12 +95,21 @@ function drawShape(def, set) {
     mushroom: (x, y) => (y > 9 && Math.abs(x - 8) < 2) || (y <= 9 && y > 4 && Math.abs(x - 8) <= 4),
     twigs: (x, y) => (Math.abs(x - y) < 1.2 && y < 14) || (Math.abs(x - (15 - y)) < 1.2 && y < 14),
     pad: (x, y) => Math.hypot(x - 8, y - 8) < 7.2,
+    hammer: () => true,
   };
   const inside = shapes[def.shape];
   if (!inside) return;
   for (let y = 0; y < TILE; y++) {
     for (let x = 0; x < TILE; x++) {
-      if (!inside(x, y)) set(x, y, [0, 0, 0], 0);
+      if (def.shape === "hammer") {
+        const onHandle = Math.abs((15 - y) - x) <= 1 && y >= 5 && y <= 14;
+        const onHead = x >= 2 && x <= 9 && y >= 2 && y <= 7;
+        if (onHead) set(x, y, [0.72, 0.74, 0.78], 255);
+        else if (onHandle) set(x, y, [0.48, 0.32, 0.16], 255);
+        else set(x, y, [0, 0, 0], 0);
+      } else if (!inside(x, y)) {
+        set(x, y, [0, 0, 0], 0);
+      }
     }
   }
 }

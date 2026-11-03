@@ -22,9 +22,30 @@
 
   <div id="underwater" hidden aria-hidden="true"></div>
   <div id="status" aria-live="polite"></div>
+  <div id="debug-panel" hidden aria-live="off"></div>
   <div id="crosshair" aria-hidden="true"></div>
+
+  <div id="top-bar">
+    <button id="mode-btn" type="button" title="Toggle between Survival (Gather to Build) and Safe Build mode (Press B)">🔨 Build Mode</button>
+    <button id="mute-btn" type="button" title="Toggle audio on/off (Press M)">🔊 Sound</button>
+    <button id="inv-btn" type="button" title="Open full 21-block inventory (Press E)">🎒 Inventory (E)</button>
+    <button id="f3-btn" type="button" title="Toggle Debug & Biome info (Press F3)">ℹ️ Info (F3)</button>
+    <button id="fullscreen-btn" type="button" title="Toggle Fullscreen (Press F)">⛶ Fullscreen</button>
+    <button id="reset" type="button" title="Forget this browser's changes and start the world again">New world</button>
+  </div>
+
   <div id="hotbar" role="toolbar" aria-label="Block hotbar"></div>
-  <button id="reset" type="button" title="Forget this browser's changes and start the world again">New world</button>
+
+  <div id="inventory-drawer" hidden>
+    <div class="drawer-card">
+      <div class="drawer-header">
+        <h2>Block & Tool Inventory</h2>
+        <button id="drawer-close" type="button" aria-label="Close inventory">✕</button>
+      </div>
+      <p class="drawer-sub">Click any item to equip it into your active hotbar slot</p>
+      <div id="drawer-grid"></div>
+    </div>
+  </div>
 
   <div id="overlay" hidden>
     <div class="card">
@@ -32,12 +53,18 @@
       <p class="start" id="start-text">Click to play</p>
       <table class="controls">
         <tr><th>Move</th><td>W A S D</td></tr>
-        <tr><th>Jump</th><td>Space</td></tr>
+        <tr><th>Jump / Swim</th><td>Space (hold in water to swim up)</td></tr>
         <tr><th>Sprint</th><td>Shift</td></tr>
         <tr><th>Look</th><td>Mouse</td></tr>
-        <tr><th>Break block</th><td>Left click</td></tr>
-        <tr><th>Place block</th><td>Right click</td></tr>
-        <tr><th>Choose block</th><td>1 to 9, or the mouse wheel</td></tr>
+        <tr><th>Break block</th><td>Left click (Hammer needed for stone & ores)</td></tr>
+        <tr><th>Place block</th><td>Right click (or Left click in Build Mode)</td></tr>
+        <tr><th>Equip Hammer</th><td>H</td></tr>
+        <tr><th>Choose block</th><td>1 to 9, or mouse wheel</td></tr>
+        <tr><th>Toggle Mode</th><td>B (Build Mode vs Survival Mode)</td></tr>
+        <tr><th>All Blocks</th><td>E (Open full 21-block inventory)</td></tr>
+        <tr><th>Sound</th><td>M (Mute / Unmute)</td></tr>
+        <tr><th>Debug Info</th><td>F3 (FPS, Biome, Coordinates)</td></tr>
+        <tr><th>Fullscreen</th><td>F</td></tr>
         <tr><th>Release mouse</th><td>Esc</td></tr>
       </table>
       <p class="note">Best on a desktop browser with a keyboard and mouse. Your changes are saved in this browser only.</p>

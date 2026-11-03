@@ -118,6 +118,24 @@ export class WorldRenderer {
     this.scene.add(this.fallingGroup);
     this.held = null;
     this.heldTile = null;
+
+    this.placementGhost = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02)),
+      new THREE.LineBasicMaterial({ color: 0x55ff66, transparent: true, opacity: 0.85 })
+    );
+    this.placementGhost.visible = false;
+    this.scene.add(this.placementGhost);
+  }
+
+  updatePlacementPreview(hit, blockName, isValid = true) {
+    if (!hit || !blockName || blockName === "hammer" || (hit.normal[0] === 0 && hit.normal[1] === 0 && hit.normal[2] === 0)) {
+      this.placementGhost.visible = false;
+      return;
+    }
+    const [x, y, z] = [hit.cell[0] + hit.normal[0], hit.cell[1] + hit.normal[1], hit.cell[2] + hit.normal[2]];
+    this.placementGhost.visible = true;
+    this.placementGhost.position.set(x + 0.5, y + 0.5, z + 0.5);
+    this.placementGhost.material.color.setHex(isValid ? 0x55ff66 : 0xff4444);
   }
 
   makeSky() {
@@ -424,18 +442,42 @@ export class WorldRenderer {
     if (this.heldTile !== block) {
       if (this.held) {
         this.camera.remove(this.held);
-        this.held.geometry.dispose();
+        if (this.held.geometry) this.held.geometry.dispose();
       }
-      const buf = new Buf();
-      for (const d of D6) this.addFace(buf, [-0.1, -0.1, -0.1], [0.2, 0.2, 0.2], d, faceTile(block, d));
-      this.held = new THREE.Mesh(buf.geometry(), this.mats.solid);
-      this.held.position.set(0.32, -0.3, -0.55);
-      this.camera.add(this.held);
-      this.heldTile = block;
+      if (block === "hammer") {
+        const group = new THREE.Group();
+        const handleGeo = new THREE.BoxGeometry(0.04, 0.34, 0.04);
+        const handleMat = new THREE.MeshLambertMaterial({ color: 0x7c5226 });
+        const handleMesh = new THREE.Mesh(handleGeo, handleMat);
+        handleMesh.position.set(0, 0, 0);
+
+        const headGeo = new THREE.BoxGeometry(0.12, 0.09, 0.16);
+        const headMat = new THREE.MeshLambertMaterial({ color: 0xb4bac4 });
+        const headMesh = new THREE.Mesh(headGeo, headMat);
+        headMesh.position.set(0, 0.14, 0);
+
+        group.add(handleMesh, headMesh);
+        group.position.set(0.34, -0.32, -0.52);
+        group.rotation.set(-0.2, 0.2, 0.4);
+        this.held = group;
+        this.camera.add(this.held);
+        this.heldTile = block;
+      } else {
+        const buf = new Buf();
+        for (const d of D6) this.addFace(buf, [-0.1, -0.1, -0.1], [0.2, 0.2, 0.2], d, faceTile(block, d));
+        this.held = new THREE.Mesh(buf.geometry(), this.mats.solid);
+        this.held.position.set(0.32, -0.3, -0.55);
+        this.camera.add(this.held);
+        this.heldTile = block;
+      }
     }
     if (this.held) {
       const arc = swing > 0 ? Math.sin((1 - swing / 0.3) * Math.PI) : 0;
-      this.held.rotation.set(-arc * 1.1, -arc * 0.3, 0);
+      if (block === "hammer") {
+        this.held.rotation.set(-0.2 - arc * 1.4, 0.2, 0.4 - arc * 0.4);
+      } else {
+        this.held.rotation.set(-arc * 1.1, -arc * 0.3, 0);
+      }
     }
   }
 

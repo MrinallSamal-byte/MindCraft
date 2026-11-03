@@ -7,6 +7,7 @@ import { PyRandom } from "../js/random.js";
 import {
   CONFIG, noise, generateWorld, createWorld, blockAt, setBlock, breakBlock, placeBlock,
   playerUpdate, updateFalling, actBreak, actPlace, selectSlot, target, saveState, dirtyChunks, monumentCells,
+  inWater, isMonumentCell, HARD_BLOCKS,
 } from "../js/world.js";
 
 const sd = (k) => CONFIG.seed * 1000 + k * 7919;   // the seed of noise field k in core.py
@@ -252,3 +253,81 @@ test("breaking a leaf does not drop anything", () => {
   assert.equal(w.falling.length, 0);
   assert.equal(treeBlockCount(w), before - 1);
 });
+
+test("hard blocks require a hammer and cannot be broken with soft items", () => {
+  const w = createWorld();
+  const stoneCell = findCell(w, (b) => b === "stone");
+  assert.ok(stoneCell, "found stone cell");
+  const [sx, sy, sz] = stoneCell;
+  // Attempt with dirt: should be refused
+  const refused = breakBlock(w, sx, sy, sz, "dirt");
+  assert.deepEqual(refused, { refused: "tool_required", block: "stone", required: "hammer" });
+  assert.equal(blockAt(w, sx, sy, sz), "stone");
+  // Attempt with hammer: should succeed
+  const allowed = breakBlock(w, sx, sy, sz, "hammer");
+  assert.ok(allowed && allowed.block === "stone");
+  assert.equal(blockAt(w, sx, sy, sz), undefined);
+});
+
+test("breaking a block adjacent to water below sea level triggers water flow", () => {
+  const w = createWorld();
+  // Find a solid block at sea level adjacent to water
+  let targetBlock = null;
+  for (let x = 1; x < CONFIG.sizeX - 1 && !targetBlock; x++) {
+    for (let z = 1; z < CONFIG.sizeZ - 1 && !targetBlock; z++) {
+      for (let y = 1; y <= CONFIG.seaLevel && !targetBlock; y++) {
+        const b = blockAt(w, x, y, z);
+        if (b && b !== "water" && b !== "bedrock") {
+          const hasWater = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
+            .some(([dx,dy,dz]) => blockAt(w, x+dx, y+dy, z+dz) === "water");
+          if (hasWater) targetBlock = [x, y, z];
+        }
+      }
+    }
+  }
+  assert.ok(targetBlock, "found coastal block next to water");
+  const [bx, by, bz] = targetBlock;
+  breakBlock(w, bx, by, bz, "hammer");
+  assert.equal(blockAt(w, bx, by, bz), "water", "water flows into the opened space");
+});
+
+test("player in water has buoyancy and swimming capability", () => {
+  const w = createWorld();
+  // Find a generated water cell (e.g. ocean column at y = 14)
+  let waterCell = null;
+  for (let x = 2; x < CONFIG.sizeX - 2 && !waterCell; x++) {
+    for (let z = 2; z < CONFIG.sizeZ - 2 && !waterCell; z++) {
+      if (blockAt(w, x, 14, z) === "water") waterCell = [x, 14, z];
+    }
+  }
+  assert.ok(waterCell, "found water cell");
+  const [wx, wy, wz] = waterCell;
+  w.player.pos = [wx + 0.5, wy, wz + 0.5];
+  assert.ok(inWater(w, wx + 0.5, wy, wz + 0.5), "player is in water");
+  w.player.vy = 0;
+  // Simulate falling in water: downward velocity should be softly capped, not -32 dt
+  playerUpdate(w, 1 / 60);
+  assert.ok(w.player.vy >= -2.5, "buoyancy softens downward velocity");
+  // Simulate swim upward
+  playerUpdate(w, 1 / 60, { jump: true });
+  assert.ok(w.player.vy > 3.0, "swimming up imparts positive velocity");
+});
+
+test("world boundary stops player from walking off into the void", () => {
+  const w = createWorld();
+  w.player.pos = [1.2, 20, 10.5];
+  w.player.yaw = -Math.PI / 2; // looking west (-x)
+  for (let i = 0; i < 60; i++) playerUpdate(w, 1 / 60, { fwd: 1 });
+  assert.ok(w.player.pos[0] >= 1.0, "cannot cross boundary into void");
+});
+
+test("monument letters are protected from accidental breaking", () => {
+  const w = createWorld();
+  const cells = monumentCells();
+  const [mx, my, mz] = cells[0];
+  assert.ok(isMonumentCell(mx, my, mz));
+  const res = breakBlock(w, mx, my, mz, "hammer");
+  assert.deepEqual(res, { refused: "monument", block: "marble" });
+  assert.equal(blockAt(w, mx, my, mz), "marble", "monument block was not broken");
+});
+
